@@ -8,7 +8,12 @@ public partial class AssemblyCpp
 {
     [GeneratedRegex(@"[^A-Za-z0-9_\-\.()]")]
     private static partial Regex AssemblyNameRegex();
-    
+
+    private static string GetStringSafe(IDictionary<int, string> dict, int index)
+    {
+        return (index >= 0 && index != 0xFFFF && dict.TryGetValue(index, out var s)) ? s : string.Empty;
+    }
+
     public ImageDefinition Image { get; }
     public string ShortName { get; }
     public string Name { get; }
@@ -16,48 +21,50 @@ public partial class AssemblyCpp
     public string Version { get; }
     public string FullName { get; }
     public AssemblyDefinition Definition { get; }
-    public CodeGenModule Module { get; }
-    public List<AssemblyCppType> Types { get; } = new List<AssemblyCppType>();
-    
+    public CodeGenModule Module { get; private set; }
+    public List<AssemblyCppType> Types { get; } = new();
     public AssemblyFile Package { get; }
-    
-    public AssemblyCpp(AssemblyFile file, int index)
+    public AssemblyCpp(AssemblyFile file, int imageIndex)
     {
-        Package = file;
-        Image = file.Metadata.Images[index];
-            
-        ShortName = file.Metadata.Strings[Image.NameIndex];
-        Definition = file.Metadata.Assemblies[Image.AssemblyIndex];
+        if (file == null) throw new ArgumentNullException(nameof(file));
 
-        if (Definition.ImageIndex != index)
-        {
-            throw new Exception("Assembly/image index mismatch");
-        }
-            
+        Package = file;
+        Image = file.Metadata.Images[imageIndex];
+
+        ShortName = GetStringSafe(file.Metadata.Strings, Image.NameIndex);
+        Definition = file.Metadata.Assemblies[Image.AssemblyIndex];
         var nameDef = Definition.Name;
-        Name = AssemblyCpp.AssemblyNameRegex().Replace(file.Metadata.Strings[nameDef.NameIndex], "");
-        Culture = file.Metadata.Strings[nameDef.CultureIndex];
-            
+
+        var rawName = GetStringSafe(file.Metadata.Strings, nameDef.NameIndex);
+        Name = AssemblyNameRegex().Replace(rawName, "");
+
+        Culture = GetStringSafe(file.Metadata.Strings, nameDef.CultureIndex);
         if (string.IsNullOrEmpty(Culture))
             Culture = "neutral";
-            
-        var pkt = Convert.ToHexString(nameDef.PublicKeyToken);
+
+        var pkt = Convert.ToHexString(nameDef.PublicKeyToken ?? Array.Empty<byte>());
         if (pkt == "0000000000000000")
             pkt = "null";
-            
-        Version = string.Format($"{nameDef.Major}.{nameDef.Minor}.{nameDef.Build}.{nameDef.Revision}");
-        FullName = string.Format($"{Name}, Version={Version}, Culture={Culture}, PublicKeyToken={pkt.ToLower()}");
-        Module = file.Modules[ShortName];
-        
-        // Generate types in DefinedTypes from typeStart to typeStart+typeCount-1
-        for (var t = Image.TypeStart; t < Image.TypeStart + Image.TypeCount; t++) 
-        {
-            var type = new AssemblyCppType(this, t);
 
-            // Don't add empty module definitions
-            if (type.Name != "<Module>")
-                Types.Add(type);
+        Version = $"{nameDef.Major}.{nameDef.Minor}.{nameDef.Build}.{nameDef.Revision}";
+        FullName = $"{Name}, Version={Version}, Culture={Culture}, PublicKeyToken={pkt.ToLower()}";
+
+        if (!file.Modules.TryGetValue(ShortName, out var module))
+            throw new Exception($"CodeGenModule introuvable pour l'image '{ShortName}' (index {Image.NameIndex}).");
+        Module = module;
+
+        for (var t = Image.TypeStart; t < Image.TypeStart + Image.TypeCount; t++)
+        {
+            try
+            {
+                var type = new AssemblyCppType(this, t);
+                if (type.Name != "<Module>")
+                    Types.Add(type);
+            }
+            catch (KeyNotFoundException)
+            {
+                continue;
+            }
         }
-        
     }
 }

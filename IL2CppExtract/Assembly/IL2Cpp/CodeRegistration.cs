@@ -65,7 +65,7 @@ public class CodeRegistration
     {
         if (version >= 29.1)
         {
-            return 18 * sizeof(ulong);
+            return 17 * sizeof(ulong);
         }
         
         if (version == 29)

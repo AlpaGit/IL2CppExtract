@@ -30,7 +30,7 @@ public class MetadataFile
         var reader = new BinaryReader(stream);
         var header = MetadataHeader.Read(reader);
 
-        if (header.Version > 29)
+        if (header.Version > 31)
         {
             throw new NotSupportedException($"Unsupported metadata version: {header.Version}");
         }

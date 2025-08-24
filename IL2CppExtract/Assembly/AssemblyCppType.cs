@@ -12,11 +12,14 @@ public partial class AssemblyCppType
     [GeneratedRegex(@"[^A-Za-z0-9_\-\.<>{}\u003E\u003C]", RegexOptions.Compiled)]
     private static partial Regex NamespaceRegex();
 
+    private static string GetStringSafe(IDictionary<int, string> dict, int index)
+        => (index >= 0 && index != 0xFFFF && dict.TryGetValue(index, out var s)) ? s : string.Empty;
+
     public TypeDefinition Definition { get; }
     public CppTypeDefinitionSizes Sizes { get; }
     public int Index { get; }
-    public string Namespace { get; }
-    public string Name { get; }
+    public string Namespace { get; private set; } = string.Empty;
+    public string Name { get; private set; } = string.Empty;
     // May get overridden by Il2CppType-based constructor below
     public MemberTypes MemberType { get; } = MemberTypes.TypeInfo;
     public TypeAttributes Attributes { get; set; }
@@ -24,7 +27,7 @@ public partial class AssemblyCppType
     public TypeReference? EnumUnderlyingTypeReference { get; set; }
 
     public AssemblyCppField[] Fields { get; }
-    
+
     public AssemblyFile AssemblyFile { get; }
     public AssemblyCpp Assembly { get; }
     public bool IsArray { get; set; }
@@ -32,13 +35,14 @@ public partial class AssemblyCppType
     public AssemblyCppType? ElementType { get; }
     public bool IsByRef { get; set; }
     public bool IsPointer { get; set; }
-    
+
     public Dictionary<string, ulong> Methods { get; } = new();
-    
+
     // Type name including namespace
     // Fully qualified generic type names from the C# compiler use backtick and arity rather than a list of generic arguments
-    public string? FullName {
-        get 
+    public string? FullName
+    {
+        get
         {
             if (ElementType != null)
             {
@@ -54,7 +58,7 @@ public partial class AssemblyCppType
                 return n;
             }
 
-            return Name;
+            return string.IsNullOrEmpty(Namespace) ? Name : $"{Namespace}.{Name}";
         }
     }
 
@@ -66,21 +70,22 @@ public partial class AssemblyCppType
         Sizes = pkg.TypeDefinitionSizes[typeIndex];
         Index = typeIndex;
 
-        Namespace = AssemblyCppType.NamespaceRegex().Replace(pkg.Metadata.Strings[Definition.NamespaceIndex], "");
-        Name = pkg.Metadata.Strings[Definition.NameIndex];
-        
+        Namespace = NamespaceRegex().Replace(GetStringSafe(pkg.Metadata.Strings, Definition.NamespaceIndex), "");
+        Name = GetStringSafe(pkg.Metadata.Strings, Definition.NameIndex);
+
         //Console.WriteLine($"Type {Namespace}.{Name}");
-        
+
         TypeContainer.TypesByDefinitionIndex[typeIndex] = this;
-        
+
         // Nested type?
-        if (Definition.DeclaringTypeIndex >= 0) {
+        if (Definition.DeclaringTypeIndex >= 0)
+        {
             MemberType |= MemberTypes.NestedType;
         }
-        
-        Attributes = (TypeAttributes) Definition.Flags;
 
-        if (((Definition.Bitfield >> 1) & 1) == 1) 
+        Attributes = (TypeAttributes)Definition.Flags;
+
+        if (((Definition.Bitfield >> 1) & 1) == 1)
         {
             IsEnum = true;
         }
@@ -89,25 +94,25 @@ public partial class AssemblyCppType
         {
             TypeContainer.TypesByFullName[FullName] = this;
         }
-        
+
         Fields = new AssemblyCppField[Definition.FieldCount];
-        
+
         for (var f = Definition.FieldStart; f < Definition.FieldStart + Definition.FieldCount; f++)
         {
             Fields[f - Definition.FieldStart] = new AssemblyCppField(this, f, pkg);
         }
-        
+
         // Generate methods in DefinedMethods from methodStart to methodStart+methodCount-1
         for (var m = Definition.MethodStart; m < Definition.MethodStart + Definition.MethodCount; m++)
         {
             var method = pkg.Metadata.Methods[m];
-            var name = pkg.Metadata.Strings[method.NameIndex];
+            var methodName = GetStringSafe(pkg.Metadata.Strings, method.NameIndex); // 👈 safe
             var pointer = pkg.GetMethodPointer(Assembly.Module, method);
-            
-            if (pointer != null)
+
+            if (!string.IsNullOrEmpty(methodName) && pointer != null)
             {
-                Methods[name] = pointer.Value;
-                pkg.Methods[Namespace + "$$" + Name + "_" + name] = pointer.Value;
+                Methods[methodName] = pointer.Value;
+                pkg.Methods[(string.IsNullOrEmpty(Namespace) ? Name : Namespace + "$$" + Name) + "_" + methodName] = pointer.Value;
             }
         }
     }
@@ -121,13 +126,11 @@ public partial class AssemblyCppType
         ElementType = type;
     }
 
-
-    
-    public AssemblyCppType MakeArrayType(int rank = 1) 
+    public AssemblyCppType MakeArrayType(int rank = 1)
     {
         if (_generatedArrayTypes.TryGetValue(rank, out var type))
             return type;
-        
+
         type = new AssemblyCppType(this, rank);
         _generatedArrayTypes[rank] = type;
         return type;
